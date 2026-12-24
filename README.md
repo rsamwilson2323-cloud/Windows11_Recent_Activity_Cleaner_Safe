@@ -2,6 +2,12 @@
 
 A small, transparent `.bat` script that clears **Windows-managed "recent item" lists** on Windows 11 — the kind of history that builds up in the Start menu, taskbar Jump Lists, and File Explorer — without touching your actual files, app data, or browser logins.
 
+## Screenshots
+
+| Screenshot 1 | Screenshot 2 | Screenshot 3 |
+| :---: | :---: | :---: |
+| ![Screenshot 1](./1.jpg) | ![Screenshot 2](./2.jpg) | ![Screenshot 3](./3.jpg) |
+
 ## What it clears
 
 1. **Start / Search recent-item suggestions** — where sourced from Windows' own recent-item records
