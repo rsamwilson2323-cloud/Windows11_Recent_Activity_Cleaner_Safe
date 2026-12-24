@@ -1,80 +1,131 @@
 @echo off
-setlocal EnableExtensions
- title Windows 11 - Recent Activity Cleaner
-color 0B
-cls
- echo ============================================================
- echo        WINDOWS 11 - RECENT ACTIVITY CLEANER
- echo ============================================================
- echo.
- echo This will clear Windows-managed recent-item lists only:
- echo   1. Start / Search recent-item suggestions (where sourced
- echo      from Windows recent-item records)
- echo   2. Taskbar app right-click Jump Lists
- echo   3. File Explorer Recent activity / search history
- echo.
- echo It does NOT delete your documents, photos, videos, chats,
- echo browser bookmarks, passwords, or application databases.
- echo Pinned folders in Quick Access / Home are NEVER touched -
- echo not even temporarily - this version skips that file entirely.
- echo.
-echo NOTE: Some app-specific or cloud-synced suggestions may remain.
-echo Windows may also rebuild lists as you use the computer.
-echo.
-choice /C YN /N /M "Continue and clear these recent lists? [Y/N]: "
-if errorlevel 2 goto cancelled
+setlocal
+title Windows 11 Recent Activity Cleaner
 
-echo.
-echo [1/4] Clearing File Explorer Recent items...
-set "RECENT=%APPDATA%\Microsoft\Windows\Recent"
-call :ClearFolder "%RECENT%"
-
-echo [2/4] Clearing taskbar Jump Lists (pinned folders are skipped)...
-call :ClearFolderKeepPins "%APPDATA%\Microsoft\Windows\Recent\AutomaticDestinations"
-call :ClearFolder "%APPDATA%\Microsoft\Windows\Recent\CustomDestinations"
-
-echo [3/4] Clearing Windows Explorer search/address-bar recent entries...
- powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='SilentlyContinue'; Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\WordWheelQuery' -Recurse -Force; Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\TypedPaths' -Recurse -Force" >nul 2>&1
-
-echo [4/4] Refreshing Explorer...
-rem Restarting Explorer is intentionally avoided so open windows are not interrupted.
-
-echo.
 echo ============================================================
-echo                  CLEANING COMPLETED
+echo   Windows 11 Recent Activity Cleaner
 echo ============================================================
 echo.
-echo Recent-item shortcuts, Jump Lists, and supported Explorer
- echo search/address history entries have been cleared for this user.
-echo Your original files, application content, and ALL pinned
-echo folders (Documents, Pictures, your custom pins, etc.) were
-echo never touched.
+echo  CLEARS: recent files, jump lists, Explorer / Run / search box history
+echo  KEEPS : pinned apps, pinned folders, pinned jump list items,
+echo          your documents, Chrome logins, history and data
 echo.
-echo If an old entry is still visible, sign out and back in, or
- echo restart Windows.
+echo  Your open windows and tabs stay open.
+echo.
+choice /c YN /m "Continue"
+if errorlevel 2 exit /b
+
+set "SELF=%~f0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = Get-Content -Raw -LiteralPath $env:SELF; Invoke-Expression (($s -split '(?m)^#PS_START#\r?$', 2)[1])"
+
 echo.
 pause
-exit /b 0
+exit /b
 
-:ClearFolder
-set "TARGET=%~1"
-if not exist "%TARGET%" exit /b 0
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=$env:TARGET; if (Test-Path -LiteralPath $p) { Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue }" >nul 2>&1
-exit /b 0
+#PS_START#
+$ErrorActionPreference = 'SilentlyContinue'
+$recent = Join-Path $env:APPDATA 'Microsoft\Windows\Recent'
+$auto   = Join-Path $recent 'AutomaticDestinations'
+$custom = Join-Path $recent 'CustomDestinations'
 
-:ClearFolderKeepPins
-rem Pinned Quick Access / Home items live in the same jump-list file
-rem Windows uses for File Explorer's "frequent folders". Both known
-rem filenames for this (older and newer Windows builds) are skipped
-rem here so pins are never deleted, even for a moment. Every other
-rem app's jump list in this folder is still cleared normally.
-set "TARGET=%~1"
-if not exist "%TARGET%" exit /b 0
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=$env:TARGET; $skip=@('f01b4d95cf55d32a.automaticDestinations-ms','5f7b5f1e01b83767.automaticDestinations-ms'); if (Test-Path -LiteralPath $p) { Get-ChildItem -LiteralPath $p -Force -ErrorAction SilentlyContinue | Where-Object { $skip -notcontains $_.Name } | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue }" >nul 2>&1
-exit /b 0
+# This file stores the folders pinned to Quick access. It is never deleted.
+$quickAccessFile = 'f01b4d95cf55d32a.automaticDestinations-ms'
 
-:cancelled
-echo.
-echo Cancelled. No changes were made.
-pause
-exit /b 0
+# Reads how many pinned items a jump list holds (-1 = could not read).
+$code = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+public static class JumpList
+{
+    [ComImport, Guid("0000000b-0000-0000-C000-000000000046"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IStorage
+    {
+        void CreateStream([MarshalAs(UnmanagedType.LPWStr)] string name, uint mode, uint r1, uint r2, out IStream stream);
+        void OpenStream([MarshalAs(UnmanagedType.LPWStr)] string name, IntPtr r1, uint mode, uint r2, out IStream stream);
+    }
+
+    [DllImport("ole32.dll", CharSet = CharSet.Unicode)]
+    private static extern int StgOpenStorage(string name, IntPtr priority, uint mode, IntPtr exclude, uint reserved, out IStorage storage);
+
+    public static int PinnedCount(string path)
+    {
+        IStorage storage = null;
+        IStream stream = null;
+        try
+        {
+            if (StgOpenStorage(path, IntPtr.Zero, 0x20, IntPtr.Zero, 0, out storage) != 0) return -1;
+            storage.OpenStream("DestList", IntPtr.Zero, 0x10, 0, out stream);
+            byte[] header = new byte[12];
+            stream.Read(header, 12, IntPtr.Zero);
+            if (BitConverter.ToInt32(header, 0) == 0) return -1;
+            return BitConverter.ToInt32(header, 8);
+        }
+        catch { return -1; }
+        finally
+        {
+            if (stream != null) Marshal.ReleaseComObject(stream);
+            if (storage != null) Marshal.ReleaseComObject(storage);
+        }
+    }
+}
+'@
+Add-Type -TypeDefinition $code
+
+Write-Host ''
+Write-Host '[1/5] Removing unpinned "frequent folders" from Quick access...'
+$shell = New-Object -ComObject Shell.Application
+$quick = $shell.Namespace('shell:::{679f85cb-0220-4080-b29b-5540cc05aab6}')
+if ($quick) {
+    foreach ($item in @($quick.Items())) {
+        # Only items Windows explicitly reports as NOT pinned
+        if ($item.IsFolder -and ($item.ExtendedProperty('System.Home.IsPinned') -eq $false)) {
+            $item.InvokeVerb('removefromhome')
+        }
+    }
+}
+
+Write-Host '[2/5] Clearing recent file shortcuts...'
+Get-ChildItem -LiteralPath $recent -File -Force |
+    Where-Object { $_.Extension -in '.lnk', '.url' } |
+    Remove-Item -Force
+
+Write-Host '[3/5] Clearing right-click jump lists...'
+$kept = 0
+if ('JumpList' -as [type]) {
+    foreach ($file in Get-ChildItem -LiteralPath $auto -File -Force) {
+        if ($file.Name -eq $quickAccessFile) { continue }
+        if ([JumpList]::PinnedCount($file.FullName) -eq 0) {
+            Remove-Item -LiteralPath $file.FullName -Force
+        } else {
+            $kept++
+        }
+    }
+} else {
+    Write-Host '      Pin check unavailable, so these lists were left untouched.' -ForegroundColor Yellow
+}
+Get-ChildItem -LiteralPath $custom -File -Force | Remove-Item -Force
+
+Write-Host '[4/5] Clearing Explorer, Run, dialog and search history...'
+$explorer = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer'
+$keys = 'RecentDocs', 'RunMRU', 'TypedPaths', 'WordWheelQuery',
+        'ComDlg32\OpenSavePidlMRU', 'ComDlg32\LastVisitedPidlMRU'
+foreach ($key in $keys) {
+    Remove-Item -Path "$explorer\$key" -Recurse -Force
+}
+
+Write-Host '[5/5] Refreshing Start and Search...'
+Stop-Process -Name SearchHost -Force
+Start-Sleep -Seconds 1
+$cache = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.Windows.Search_cw5n1h2txyewy\LocalState\DeviceSearchCache'
+if (Test-Path -LiteralPath $cache) {
+    Get-ChildItem -LiteralPath $cache -File -Force | Remove-Item -Force
+}
+
+Write-Host ''
+Write-Host 'Done.' -ForegroundColor Green
+if ($kept -gt 0) {
+    Write-Host "$kept jump list(s) were left as they are (they hold pinned items or could not be read)."
+}
